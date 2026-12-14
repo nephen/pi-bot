@@ -1,6 +1,18 @@
-# @nothumanwork/pi-bot
+# pi-bot
 
-Named bots for Pi. A bot is a directory, and Pi runs in it: the body of its `BOT.md` is the system prompt, and everything else is ordinary Pi project behaviour for that directory, including settings, extensions, skills, context files and sessions. A bot session is a normal Pi session (same TUI, `/model`, `/tree`, `/resume`, `/compact`, tool rendering), whose working directory is always the bot's home.
+Named bots for Pi. A bot is a directory, and Pi runs in it: the frontmatter `description` of its `SOUL.md` is what the bot does, and the body is the system prompt; everything else is ordinary Pi project behaviour for that directory, including settings, extensions, skills, context files and sessions. A bot session is a normal Pi session (same TUI, `/model`, `/tree`, `/resume`, `/compact`, tool rendering), whose working directory is always the bot's home.
+
+## Install / update
+
+```bash
+pi install git:github.com/nephen/pi-bot   # any machine
+pi update --extensions                    # reconcile to the default branch
+```
+
+## Fork note
+
+Fork of `@nothumanwork/pi-bot` 0.4.0 (github.com/thehumanworks/pi-extensions), relicensed MIT by the maintainer of this fork, with local changes: dock-task memory-hygiene addendum (`0a036ee`) and release metadata.
+
 
 Tested with Pi **1.4.0** and Node **22.19+**.
 
