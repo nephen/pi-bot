@@ -173,6 +173,7 @@ export async function stageMailFiles(home: string, id: string, files: string[]):
 export const pausedPath = (home: string) => join(home, "paused");
 export const membersPath = (home: string) => join(home, "members");
 export const tidyPath = (home: string) => join(home, "tidy-at");
+export const tidySettingsPath = (home: string) => join(home, "tidy.json");
 export const lookPath = (home: string) => join(home, "look-at");
 export const suggestionsPath = (home: string) => join(home, "suggestions.md");
 
@@ -201,6 +202,30 @@ export function homeWriteError(home: string, file: string | undefined, command?:
 }
 
 export interface LookSettings { off?: boolean; every?: "night" | "week"; focus?: string }
+
+/** Orca Tidy-up rules, verbatim in intent: index target, topic migration, archive, removal cap. */
+export const TIDY_RULES = "Tidy MEMORY.md: keep one fact per line, newest first, as a short index of about 60 lines; keep each line's date. Move long details into memory/<topic>.md files. When it is still over ~60 lines, take at most a fifth of the lines out of MEMORY.md and append them to memory/archive.md with their dates — never drop a fact silently. Remove MEMORY.md lines only with bot_memory_forget (a direct deletion gets restored at the end of the turn); reordering lines and writing files under memory/ with the file tools is fine. Change nothing except MEMORY.md and files in memory/.";
+
+/** Run a small CLI to completion; false when missing or failing (no dock, daemon down). */
+function cli(args: string[]): Promise<boolean> {
+  return new Promise(resolve => {
+    const child = spawn("pi-dock", args, { stdio: "ignore" });
+    child.on("error", () => resolve(false));
+    child.on("close", code => resolve(code === 0));
+  });
+}
+
+/** Register this pane's nightly/weekly tidy through the pi-dock scheduler. Orca staggers each bot
+ *  to a fixed slot; the daemon only knows HH:MM, so the slot comes from a hash of the bot name. */
+async function scheduleTidyTask(name: string, pane: string, weekly: boolean): Promise<boolean> {
+  let slot = 0;
+  for (const ch of name) slot = (slot * 31 + ch.charCodeAt(0)) >>> 0;
+  const task = `tidy-${name}`;
+  const spec = weekly ? ["--every", "7d"] : ["--at", `03:${String(slot % 60).padStart(2, "0")}`];
+  const rules = `${weekly ? "Weekly. " : ""}${TIDY_RULES} When done, write the current UTC ISO time into tidy-at.`;
+  await cli(["task", "rm", task]);
+  return await cli(["task", "add", pane.replace(/^tab-/, ""), task, ...spec, "--queue", rules]);
+}
 
 export function lookDue(settings: LookSettings, last: string | undefined, now = new Date()): boolean {
   if (settings.off) return false;
@@ -495,8 +520,14 @@ export default function piBot(pi: ExtensionAPI): void {
     const lookAt = existsSync(lookPath(home)) ? (await readFile(lookPath(home), "utf8")).trim() : undefined;
     const look = existsSync(join(home, "look.json")) ? JSON.parse(await readFile(join(home, "look.json"), "utf8")) as LookSettings : {};
     const jobs: string[] = [];
-    if (dueAfterThree(tidyAt)) {
-      jobs.push("Tidy MEMORY.md. Keep one fact per line, newest first. Move long notes into memory/<topic>.md. Change nothing except MEMORY.md and files in memory/.");
+    const tidy = existsSync(tidySettingsPath(home)) ? JSON.parse(await readFile(tidySettingsPath(home), "utf8")) as LookSettings : {};
+    const pane = process.env.PI_DOCK_ENV === "1" ? process.env.PI_DOCK_PANE_ID : undefined;
+    if (tidy.off) {
+      // user turned tidying off
+    } else if (pane && await scheduleTidyTask(name, pane, tidy.every === "week")) {
+      // the daemon wakes this pane at its slot; the [dock-task tidy-*] turn does the work
+    } else if (lookDue(tidy, tidyAt)) {
+      jobs.push(`${TIDY_RULES} This run counts as today's tidy: write the current UTC ISO time into tidy-at when done.`);
       await writeFile(tidyPath(home), `${now}\n`);
     }
     if (lookDue(look, lookAt)) {
@@ -618,14 +649,16 @@ export default function piBot(pi: ExtensionAPI): void {
       soul: { path: join(home, "SOUL.md"), missing: "", when: "next turn" },
       memory: { path: memoryPath(home), missing: MEMORY_HEADER, when: "next turn" },
       look: { path: join(home, "look.json"), missing: "{}\n", when: "next time this bot opens" },
+      tidy: { path: tidySettingsPath(home), missing: "{}\n", when: "next time this bot opens" },
       members: { path: membersPath(home), missing: "", when: "the next mail" },
     };
     const item = which ? files[which] : undefined;
-    if (which && !item) throw new Error("Usage: /bot settings [soul|memory|look|members]");
+    if (which && !item) throw new Error("Usage: /bot settings [soul|memory|look|tidy|members]");
     if (!item) {
       const look = existsSync(files.look.path) ? (await readFile(files.look.path, "utf8")).trim() : "night";
+      const tidy = existsSync(files.tidy.path) ? (await readFile(files.tidy.path, "utf8")).trim() : "night";
       const members = existsSync(files.members.path) ? (await readFile(files.members.path, "utf8")).trim() || "anyone" : "anyone";
-      notify(ctx, [`${name}`, `paused: ${isPaused(home) ? "yes" : "no"}`, `look: ${look}`, `members: ${members}`, "soul and memory apply next turn. Model and tools in .pi/settings.json need /bot reload."].join("\n"));
+      notify(ctx, [`${name}`, `paused: ${isPaused(home) ? "yes" : "no"}`, `look: ${look}`, `tidy: ${tidy}`, `members: ${members}`, "soul and memory apply next turn. Model and tools in .pi/settings.json need /bot reload.", "tidy runs through the pi-dock scheduler when this bot opens in a dock pane, else when the bot next opens after 03:00"].join("\n"));
       return;
     }
     if (await editFile(ctx, item.path, item.missing)) notify(ctx, `Saved ${item.path}. Applies ${item.when}.`);
@@ -654,7 +687,7 @@ export default function piBot(pi: ExtensionAPI): void {
       const parts = prefix.trim().split(/\s+/).filter(Boolean);
       const word = prefix.endsWith(" ") ? "" : parts.at(-1) ?? "";
       const command = prefix.endsWith(" ") ? parts.at(-1) : parts.at(-2);
-      const choices = command === "settings" ? ["soul", "memory", "look", "members"] : command ? [] : SUBCOMMANDS;
+      const choices = command === "settings" ? ["soul", "memory", "look", "tidy", "members"] : command ? [] : SUBCOMMANDS;
       const { bots } = command ? { bots: [] } : await listBots();
       // Pi replaces the whole text after /bot, so a second word must keep the command in front.
       const head = command ? prefix.trim().slice(0, prefix.trim().lastIndexOf(" ")) : "";
