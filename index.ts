@@ -225,7 +225,8 @@ async function scheduleTidyTask(name: string, pane: string, weekly: boolean): Pr
   const spec = weekly ? ["--every", "7d"] : ["--at", `03:${String(slot % 60).padStart(2, "0")}`];
   const rules = `${weekly ? "Weekly. " : ""}${TIDY_RULES} When done, write the current UTC ISO time into tidy-at.`;
   await cli(["task", "rm", task]);
-  return await cli(["task", "add", pane.replace(/^tab-/, ""), task, ...spec, "--queue", rules]);
+  const spawn = `pi --bot ${name} --new-session`;
+  return await cli(["task", "add", pane.replace(/^tab-/, ""), task, ...spec, "--queue", "--spawn", spawn, rules]);
 }
 
 export function lookDue(settings: LookSettings, last: string | undefined, now = new Date()): boolean {
