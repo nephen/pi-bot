@@ -27,6 +27,7 @@ const HELP = `/bot — pick a bot to talk to
 /bot <name> — continue the bot's latest session in its home
 /bot list | new [name] | edit [name] | exit | reload
 pi --bot <name> — start Pi as the bot, continuing its latest session
+pi --bot <name> --new-session — start Pi as the bot in a fresh session
 
 A bot session is a normal Pi session whose working directory is the bot's home; /new starts a fresh one there. SOUL.md's body is its system prompt; .pi/ in the home holds its settings, extensions and skills.`;
 
@@ -408,6 +409,7 @@ export default function piBot(pi: ExtensionAPI): void {
   let delivering = false;
 
   pi.registerFlag("bot", { type: "string", description: "Start as this bot: a Pi session in the bot's home directory" });
+  pi.registerFlag("new-session", { type: "boolean", description: "With --bot: open a fresh session in the bot's home instead of continuing its latest" });
 
   // Bot homes hold the bot's own extensions and settings; a headless bot_run cannot answer a trust prompt.
   pi.on("project_trust", event => ({ trusted: botAt(event.cwd) ? "yes" : "undecided" }));
@@ -716,7 +718,7 @@ export default function piBot(pi: ExtensionAPI): void {
         if (sub === "pause" || sub === "resume") return await setPaused(sub === "pause", ctx);
         if (sub === "exit") return await exit(ctx);
         const bot = await loadBot(sub);
-        await enter(ctx, bot.home, true, starting?.inputs);
+        await enter(ctx, bot.home, !pi.getFlag("new-session"), starting?.inputs);
       } catch (error) {
         const message = starting ? `Could not start ${starting.name}: ${errorText(error)}` : errorText(error);
         // A failed startup switch must not let held or later input reach Pi outside the bot.
