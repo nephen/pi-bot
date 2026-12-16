@@ -553,7 +553,7 @@ export default function piBot(pi: ExtensionAPI): void {
       await writeFile(tidyPath(home), `${now}\n`);
     }
     if (lookDue(look, lookAt)) {
-      jobs.push(`Look around this home${look.focus ? `, focusing on ${look.focus}` : ""}. Append at most 5 next steps to suggestions.md, each as '- title: why'. Do not start any of the work.`);
+      jobs.push(`Look around this home${look.focus ? `, focusing on ${look.focus}` : ""}. First prune suggestions.md: drop entries that are done, obsolete, or no longer useful — verify against the repo, memory and recent sessions before removing, never guess. Keep at most 10 entries. Then append at most 5 next steps for what is genuinely pending, each as '- title: why'. Do not start any of the work.`);
       await writeFile(lookPath(home), `${now}\n`);
     }
     if (jobs.length) pi.sendUserMessage(jobs.join("\n\n"), { deliverAs: "followUp" });
