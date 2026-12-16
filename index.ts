@@ -189,6 +189,27 @@ export async function senderAllowed(home: string, from: string): Promise<boolean
   return names.length === 0 || names.includes(from);
 }
 
+/** True when a command segment runs a checkout or dependency install whose working directory is bot
+ *  home. Only a segment's leading word counts, so a mention inside arguments or quoted text (docs
+ *  work, grep, printf) never triggers, and a leading `cd` out of the home releases the install.
+ *  shortcut: `sh -c 'npm install'` wrappers and quoted/variable cd targets are not parsed; this is
+ *  home hygiene, not a security boundary. */
+function installsIntoHome(command: string, root: string): boolean {
+  let cwd = root;
+  for (const segment of command.split(/&&|\|\||;|\|/)) {
+    let words = segment.trim().split(/[\s\n]+/).filter(Boolean);
+    while (words.length && /^[^=\s/]+=[^\s]*/.test(words[0])) words = words.slice(1);
+    const base = words[0]?.split("/").pop();
+    if (!base) continue;
+    const dest = words[1];
+    if (base === "cd" && dest && !dest.includes("$") && !dest.includes("\"")) cwd = dest.startsWith("/") ? resolve(root, dest) : join(cwd, dest);
+    const installs = (base === "git" && (dest === "clone" || (dest === "worktree" && words[2] === "add")))
+      || (["npm", "pnpm", "yarn", "bun"].includes(base) && ["install", "i", "ci", "add"].includes(dest ?? ""));
+    if (installs && (cwd === root || cwd.startsWith(`${root}/`))) return true;
+  }
+  return false;
+}
+
 /** A note belongs in memory/ only as Markdown. A checkout does not belong in the bot's home. */
 export function homeWriteError(home: string, file: string | undefined, command?: string): string | undefined {
   const root = resolve(home);
@@ -196,9 +217,7 @@ export function homeWriteError(home: string, file: string | undefined, command?:
   if (path && (path === join(root, "memory") || path.startsWith(`${join(root, "memory")}/`)) && !path.endsWith(".md")) {
     return `memory/ holds only Markdown notes: ${path}`;
   }
-  const inside = path !== undefined && (path === root || path.startsWith(`${root}/`));
-  const clone = command !== undefined && /\bgit\s+(clone|worktree)\b|\b(npm|pnpm|yarn|bun)\s+(install|ci|add)\b/.test(command);
-  if (clone && (path === undefined || inside)) return "A checkout or installed dependencies do not belong in the bot's home. Put them outside it.";
+  if (command !== undefined && installsIntoHome(command, root)) return "A checkout or installed dependencies do not belong in the bot's home. Put them outside it.";
   return undefined;
 }
 

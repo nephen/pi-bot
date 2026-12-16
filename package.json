@@ -1,6 +1,6 @@
 {
   "name": "@nephen/pi-bot",
-  "version": "0.4.5",
+  "version": "0.4.6",
   "type": "module",
   "description": "Bots for Pi: named agents that run as native Pi sessions in their own home directory",
   "keywords": [
