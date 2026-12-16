@@ -123,7 +123,7 @@ export interface Mail {
   fromChat: string;
   to: string;
   chat: string;
-  type: "question" | "handoff";
+  type: "question" | "handoff" | "notify";
   subject: string;
   body: string;
   files: string[];
@@ -282,10 +282,18 @@ export function dueAfterThree(last: string | undefined, now = new Date()): boole
 
 export function mailPrompt(mail: Mail): string {
   const files = mail.files.length ? `\nFiles:\n${mail.files.map(file => `- ${file}`).join("\n")}` : "";
-  const reply = mail.type === "question"
-    ? `\nReply with bot_reply id ${mail.id}. You can reply more than once; each reply wakes ${mail.from}.`
-    : "";
-  return [`[Mail from ${mail.from} · ${mail.fromChat}]`, mail.forWhom ? `For: ${mail.forWhom}` : "", `Type: ${mail.type}`, `Subject: ${mail.subject}`, "", mail.body, files, reply].filter(part => part !== undefined).join("\n");
+  const footer = mail.type === "question"
+    ? `\nReply with bot_reply id ${mail.id} (wakes ${mail.from}); NO_REPLY if nothing to add.`
+    : mail.type === "notify"
+      ? `\nNo reply expected; end with ${QUIET} unless you must answer.`
+      : "";
+  return [`[mail ${mail.type}·${mail.from}] ${mail.subject}`, mail.forWhom ? `For: ${mail.forWhom}` : "", "", mail.body, files, footer].filter(part => part !== undefined).join("\n");
+}
+
+/** Collapse "Re: Re: …" chains and cap length so reply threads keep a readable subject. */
+export function replySubject(subject: string): string {
+  const bare = subject.replace(/^(Re:\s*)+/i, "");
+  return bare.length > 72 ? `Re: ${bare.slice(0, 69)}…` : `Re: ${bare}`;
 }
 
 /** A fact is one list item. Headings, blanks and the starter line are not facts. */
@@ -504,6 +512,7 @@ export default function piBot(pi: ExtensionAPI): void {
       "When the user's message names another bot, mail that bot. Choose question or handoff from their words.",
       "Answer a lookup yourself. Use bot_run only for a self-contained task.",
       "Do not promise a later update unless a mail, the next open, or a scheduled tidy or look will wake you.",
+      "Keep bot mail short: conclusion first, then only the evidence the receiver needs; no courtesy confirmations, no restating context the other bot already has. A notify needs no answer — end with NO_REPLY.",
       `To stay silent, make your whole final message only ${QUIET}.`,
       "Change look.json only when the user asks to turn looking around off, change how often, or set what to look for.",
     ].join("\n");
@@ -845,10 +854,10 @@ export default function piBot(pi: ExtensionAPI): void {
   pi.registerTool({
     name: "bot_mail",
     label: "Bot mail",
-    description: "Mail another bot, or another chat of this bot. question asks that chat and each bot_reply wakes this chat. handoff gives it the job. chat new starts a new chat titled from subject. Without chat, it lands in the bot's home chat. The chat you send from is refused. The message waits until that chat is open.",
+    description: "Mail another bot, or another chat of this bot. question asks that chat and expects a bot_reply. handoff gives it the job. notify informs without expecting a reply (the receiver ends with NO_REPLY). chat new starts a new chat titled from subject. Without chat, it lands in the bot's home chat. The chat you send from is refused. The message waits until that chat is open.",
     parameters: Type.Object({
       to: Type.String({ description: "Target bot name" }),
-      type: Type.Union([Type.Literal("question"), Type.Literal("handoff")]),
+      type: Type.Union([Type.Literal("question"), Type.Literal("handoff"), Type.Literal("notify")]),
       subject: Type.String(),
       body: Type.String(),
       chat: Type.Optional(Type.String({ description: "Session id, or new. Defaults to the target's home chat." })),
@@ -899,7 +908,7 @@ export default function piBot(pi: ExtensionAPI): void {
       const sender = await loadBot(original.from);
       const reply: Mail = {
         id: crypto.randomUUID(), from, fromChat, to: sender.name, chat: original.fromChat, type: "question",
-        subject: `Re: ${original.subject}`, body: params.body, files: [], replyTo: original.id,
+        subject: replySubject(original.subject), body: params.body, files: [], replyTo: original.id,
       };
       await appendMail(sender.home, reply);
       return { content: [{ type: "text", text: `Replied to ${sender.name} chat ${original.fromChat}.` }], details: reply };
