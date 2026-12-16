@@ -1,6 +1,6 @@
 {
-  "name": "@nothumanwork/pi-bot",
-  "version": "0.4.4",
+  "name": "@nephen/pi-bot",
+  "version": "0.4.5",
   "type": "module",
   "description": "Bots for Pi: named agents that run as native Pi sessions in their own home directory",
   "keywords": [
@@ -15,7 +15,8 @@
   },
   "files": [
     "index.ts",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
   "pi": {
     "extensions": [

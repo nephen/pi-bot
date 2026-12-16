@@ -5,8 +5,9 @@ Named bots for Pi. A bot is a directory, and Pi runs in it: the frontmatter `des
 ## Install / update
 
 ```bash
-pi install git:github.com/nephen/pi-bot   # any machine
-pi update --extensions                    # reconcile to the default branch
+pi install npm:@nephen/pi-bot           # npm registry
+pi install git:github.com/nephen/pi-bot # any machine, tracks the default branch
+pi update --extensions                  # reconcile installed packages
 ```
 
 ## Fork note
@@ -15,13 +16,6 @@ Fork of `@nothumanwork/pi-bot` 0.4.0 (github.com/thehumanworks/pi-extensions), r
 
 
 Tested with Pi **1.4.0** and Node **22.19+**.
-
-## Install
-
-```sh
-pi install npm:@nothumanwork/pi-bot   # after publication
-pi install ./pi-bot                   # from this checkout
-```
 
 ## Quick start
 
@@ -113,8 +107,8 @@ There is no delete command; to retire a bot, move or remove its directory.
 From the repository root:
 
 ```sh
-npm run check --workspace @nothumanwork/pi-bot
-npm test --workspace @nothumanwork/pi-bot
+npm run check
+npm test
 ```
 
 Tests run the real Pi CLI (print, JSON and RPC modes) in temporary directories with a scripted faux model; no provider credentials are passed to them.
