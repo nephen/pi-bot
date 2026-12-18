@@ -237,15 +237,23 @@ function cli(args: string[]): Promise<boolean> {
 
 /** Register this pane's nightly/weekly tidy through the pi-dock scheduler. Orca staggers each bot
  *  to a fixed slot; the daemon only knows HH:MM, so the slot comes from a hash of the bot name. */
-async function scheduleTidyTask(name: string, pane: string, weekly: boolean): Promise<boolean> {
+export const LOOK_RULES = (focus?: string) => `Look around this home${focus ? `, focusing on ${focus}` : ""}. First prune suggestions.md: drop entries that are done, obsolete, or no longer useful — verify against the repo, memory and recent sessions before removing, never guess. Keep at most 10 entries. Then append at most 5 next steps for what is genuinely pending, each as '- title: why'. Do not start any of the work. When done, write the current UTC ISO time into look-at.`;
+
+/** Deterministic per-bot minute inside an hour band, salted so tidy and look never share a slot. */
+export function deriveMinute(salt: string, name: string): number {
   let slot = 0;
-  for (const ch of name) slot = (slot * 31 + ch.charCodeAt(0)) >>> 0;
-  const task = `tidy-${name}`;
-  const spec = weekly ? ["--every", "7d"] : ["--at", `03:${String(slot % 60).padStart(2, "0")}`];
-  const rules = `${weekly ? "Weekly. " : ""}${TIDY_RULES} When done, write the current UTC ISO time into tidy-at.`;
+  for (const ch of salt + "\u0000" + name) slot = (slot * 31 + ch.charCodeAt(0)) >>> 0;
+  return slot % 60;
+}
+
+/** One maintenance schedule through the pi-dock scheduler: nightly at a fixed staggered slot,
+ *  weekly as an interval, queued when busy, and spawned into a fresh session when the pane died. */
+async function scheduleMaintTask(name: string, pane: string, kind: "tidy" | "look", weekly: boolean, message: string): Promise<boolean> {
+  const task = `${kind}-${name}`;
+  const spec = weekly ? ["--every", "7d"] : ["--at", `0${kind === "tidy" ? 3 : 4}:${String(deriveMinute(kind, name)).padStart(2, "0")}`];
   await cli(["task", "rm", task]);
   const spawn = `pi --bot ${name} --new-session`;
-  return await cli(["task", "add", pane.replace(/^tab-/, ""), task, ...spec, "--queue", "--spawn", spawn, rules]);
+  return await cli(["task", "add", pane.replace(/^tab-/, ""), task, ...spec, "--queue", "--spawn", spawn, message]);
 }
 
 export function lookDue(settings: LookSettings, last: string | undefined, now = new Date()): boolean {
@@ -555,14 +563,18 @@ export default function piBot(pi: ExtensionAPI): void {
     const pane = process.env.PI_DOCK_ENV === "1" ? process.env.PI_DOCK_PANE_ID : undefined;
     if (tidy.off) {
       // user turned tidying off
-    } else if (pane && await scheduleTidyTask(name, pane, tidy.every === "week")) {
-      // the daemon wakes this pane at its slot; the [dock-task tidy-*] turn does the work
+    } else if (pane && await scheduleMaintTask(name, pane, "tidy", tidy.every === "week", `${tidy.every === "week" ? "Weekly. " : ""}${TIDY_RULES} When done, write the current UTC ISO time into tidy-at.`)) {
+      // the daemon wakes this pane at its slot; no open-time trigger
     } else if (lookDue(tidy, tidyAt)) {
       jobs.push(`${TIDY_RULES} This run counts as today's tidy: write the current UTC ISO time into tidy-at when done.`);
       await writeFile(tidyPath(home), `${now}\n`);
     }
-    if (lookDue(look, lookAt)) {
-      jobs.push(`Look around this home${look.focus ? `, focusing on ${look.focus}` : ""}. First prune suggestions.md: drop entries that are done, obsolete, or no longer useful — verify against the repo, memory and recent sessions before removing, never guess. Keep at most 10 entries. Then append at most 5 next steps for what is genuinely pending, each as '- title: why'. Do not start any of the work.`);
+    if (look.off) {
+      // user turned looking off
+    } else if (pane && await scheduleMaintTask(name, pane, "look", look.every === "week", LOOK_RULES(look.focus))) {
+      // scheduled nightly; a fresh session wakes even when this pane was closed (spawn)
+    } else if (lookDue(look, lookAt)) {
+      jobs.push(LOOK_RULES(look.focus) + " This run counts as today's look.");
       await writeFile(lookPath(home), `${now}\n`);
     }
     if (jobs.length) pi.sendUserMessage(jobs.join("\n\n"), { deliverAs: "followUp" });
@@ -689,7 +701,7 @@ export default function piBot(pi: ExtensionAPI): void {
       const look = existsSync(files.look.path) ? (await readFile(files.look.path, "utf8")).trim() : "night";
       const tidy = existsSync(files.tidy.path) ? (await readFile(files.tidy.path, "utf8")).trim() : "night";
       const members = existsSync(files.members.path) ? (await readFile(files.members.path, "utf8")).trim() || "anyone" : "anyone";
-      notify(ctx, [`${name}`, `paused: ${isPaused(home) ? "yes" : "no"}`, `look: ${look}`, `tidy: ${tidy}`, `members: ${members}`, "soul and memory apply next turn. Model and tools in .pi/settings.json need /bot reload.", "tidy runs through the pi-dock scheduler when this bot opens in a dock pane, else when the bot next opens after 03:00"].join("\n"));
+      notify(ctx, [`${name}`, `paused: ${isPaused(home) ? "yes" : "no"}`, `look: ${look}`, `tidy: ${tidy}`, `members: ${members}`, "soul and memory apply next turn. Model and tools in .pi/settings.json need /bot reload.", "tidy and look run through the pi-dock scheduler when this bot opens in a dock pane (spawned into a fresh session when closed), else fall back to the open-after-03:00 trigger"].join("\n"));
       return;
     }
     if (await editFile(ctx, item.path, item.missing)) notify(ctx, `Saved ${item.path}. Applies ${item.when}.`);
